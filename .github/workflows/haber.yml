@@ -1,1 +1,41 @@
+name: Son dakika haberleri
 
+on:
+  schedule:
+    - cron: '15,45 * * * *'   # yarım saatte bir (GitHub gecikebilir)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: haber
+  cancel-in-progress: false
+
+jobs:
+  guncelle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: GDELT'ten haberleri çek
+        run: python .github/workflows/haber.py
+
+      - name: Değişiklikleri kaydet
+        if: always()
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- '[0-9][0-9].json'
+          if git diff --cached --quiet; then
+            echo "Değişiklik yok"
+          else
+            git commit -m "Haberler güncellendi $(date -u +'%Y-%m-%d %H:%M') UTC"
+            git pull --rebase -q
+            git push
+          fi
