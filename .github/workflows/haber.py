@@ -15,6 +15,7 @@ TOPLAM  = int(os.getenv('TOPLAM', '20'))             # JSON'da tutulan en çok h
 SAKLA   = int(os.getenv('SAKLA_SAAT', '48'))         # eski haberler kaç saat saklansın
 EN_AZ   = int(os.getenv('EN_AZ', '5'))               # başlıkta il geçen haber azsa tamamlanır
 BEKLEME = float(os.getenv('BEKLEME', '6'))           # istekler arası saniye
+ZAMAN_ASIMI = int(os.getenv('ZAMAN_ASIMI', '25'))     # tek istek için en çok saniye
 
 _TR = str.maketrans('çğıöşüâîû', 'cgiosuaiu')
 
@@ -62,25 +63,33 @@ def iller_oku():
     return sonuc
 
 def getir(sorgu):
-    """Başarılıysa makale listesi, başarısızsa None."""
+    """Başarılıysa makale listesi, başarısızsa None. Hızlı vazgeçer, süreyi günlüğe yazar."""
     q = {'query': sorgu + ' sourcecountry:TU sourcelang:turkish', 'mode': 'ArtList',
          'format': 'json', 'maxrecords': str(MAXKAYIT), 'sort': 'DateDesc', 'timespan': ARALIK}
     url = API + '?' + urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
-    for deneme in range(3):
+    for deneme in range(2):
+        t0 = time.time()
         try:
             req = urllib.request.Request(url, headers={
                 'User-Agent': 'sondakikatriller/1.0 (+https://github.com/mctoraman/sondakikatriller)'})
-            with urllib.request.urlopen(req, timeout=45) as r:
+            with urllib.request.urlopen(req, timeout=ZAMAN_ASIMI) as r:
                 ham = r.read().decode('utf-8', 'replace').strip()
             if not ham:
+                print(f'  boş cevap ({time.time() - t0:.0f} sn)')
                 return []
-            veri = json.loads(ham)            # hata metni gelirse ValueError -> tekrar dene
+            veri = json.loads(ham)
             a = veri.get('articles', []) if isinstance(veri, dict) else []
+            print(f'  tamam ({time.time() - t0:.0f} sn)')
             return a if isinstance(a, list) else []
         except urllib.error.HTTPError as h:
-            time.sleep(40 if h.code == 429 else 10)
-        except (urllib.error.URLError, OSError, ValueError):
-            time.sleep(10)
+            print(f'  HTTP {h.code} ({time.time() - t0:.0f} sn)')
+            time.sleep(30 if h.code == 429 else 5)
+        except ValueError:
+            print(f'  JSON değil: {ham[:120]!r} ({time.time() - t0:.0f} sn)')
+            time.sleep(5)
+        except (urllib.error.URLError, OSError) as x:
+            print(f'  {type(x).__name__}: {x} ({time.time() - t0:.0f} sn)')
+            time.sleep(5)
     return None
 
 def hazirla(makaleler, adlar):
@@ -114,39 +123,3 @@ def birlestir(yeni, dosya):
     except (OSError, ValueError, AttributeError):
         pass
     sinir = simdi() - timedelta(hours=SAKLA)
-    kayit, urller = [], set()
-    for h in list(yeni) + [x for x in eski if isinstance(x, dict)]:
-        u, t = h.get('url'), iso_coz(h.get('tarih'))
-        if not u or u in urller or t is None or t < sinir:
-            continue
-        urller.add(u)
-        kayit.append(h)
-    kayit.sort(key=lambda h: h['tarih'], reverse=True)
-    return kayit[:TOPLAM]
-
-def yaz(dosya, veri):
-    gecici = dosya.with_suffix('.tmp')
-    gecici.write_text(json.dumps(veri, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-    gecici.replace(dosya)
-
-def main():
-    iller = iller_oku()
-    basarisiz = 0
-    for i, (kod, ad, adlar, sorgu) in enumerate(iller):
-        if i:
-            time.sleep(BEKLEME)
-        m = getir(sorgu)
-        if m is None:
-            basarisiz += 1
-            print(f'[{kod}] {ad}: GDELT hatası, eski dosya korundu', file=sys.stderr)
-            continue
-        dosya = KOK / f'{kod}.json'
-        haberler = birlestir(hazirla(m, adlar), dosya)
-        yaz(dosya, {'il': kod, 'ad': ad, 'kaynak': 'GDELT', 'guncelleme': iso(simdi()), 'haberler': haberler})
-        print(f'[{kod}] {ad}: {len(m)} ham, {len(haberler)} kayıt')
-    print(f'Bitti. Başarısız: {basarisiz}/{len(iller)}')
-    if iller and basarisiz > len(iller) // 2:
-        sys.exit(1)
-
-if __name__ == '__main__':
-    main()
