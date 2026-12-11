@@ -15,7 +15,7 @@ concurrency:
 jobs:
   guncelle:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: GDELT'ten haberleri çek
+      - name: Sabah il RSS'lerinden haberleri çek
         run: python .github/workflows/haber.py
 
       - name: Değişiklikleri kaydet
@@ -34,8 +34,8 @@ jobs:
           git add -- '[0-9][0-9].json'
           if git diff --cached --quiet; then
             echo "Değişiklik yok"
-          else
-            git commit -m "Haberler güncellendi $(date -u +'%Y-%m-%d %H:%M') UTC"
-            git pull --rebase -q
-            git push
+            exit 0
           fi
+          git commit -m "Haberler güncellendi $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git pull --rebase -q
+          git push
